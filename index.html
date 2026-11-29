@@ -143,6 +143,16 @@
     direction: ltr;
     text-align: center;
   }
+  .thumb .videoBadge {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    background: rgba(255,68,68,0.9);
+    color: #fff;
+    font-size: 10px;
+    padding: 2px 5px;
+    border-radius: 4px;
+  }
   #viewer {
     position: fixed;
     inset: 0;
@@ -245,6 +255,10 @@
     <span>תמונות שמורות במכשיר</span>
     <span class="status on" id="countStatus">0</span>
   </div>
+  <div class="row">
+    <span>סרטונים שמורים במכשיר</span>
+    <span class="status on" id="videoCountStatus">0</span>
+  </div>
 
   <div style="margin-top:16px;">
     <label class="hint">רגישות זיהוי תנועה</label>
@@ -257,7 +271,7 @@
   <button id="returnBlackBtn" class="start">החשך את המסך (המערכת ממשיכה לפעול)</button>
 
   <p class="hint">
-    ⚠️ תמונות נשמרות מקומית בדפדפן (IndexedDB) — נשארות על המכשיר גם אחרי סגירה, אך יימחקו אם תנקה את נתוני האתר/היסטוריית הדפדפן.
+    ⚠️ תמונות וקטעי וידאו (15 שניות) נשמרים מקומית בדפדפן (IndexedDB) — נשארים על המכשיר גם אחרי סגירה, אך יימחקו אם תנקה את נתוני האתר/היסטוריית הדפדפן. סרטונים תופסים הרבה יותר מקום מתמונות, לכן מוגבלים ל-20 האחרונים בלבד.
     יש להשאיר את הדף הזה פתוח וגלוי, אחרת הדפדפן יעצור את התהליך.
   </p>
 
@@ -292,6 +306,7 @@
 
 <div id="viewer">
   <img id="viewerImg" alt="תמונה">
+  <video id="viewerVideo" controls playsinline style="display:none; max-width:100%; max-height:70vh; border-radius:8px;"></video>
   <div id="viewerActions">
     <button id="downloadBtn" class="start">הורד לגלריית המכשיר</button>
     <button id="deleteBtn" class="secondary">מחק</button>
@@ -311,12 +326,14 @@ const camStatus = document.getElementById('camStatus');
 const wakeStatus = document.getElementById('wakeStatus');
 const focusStatus = document.getElementById('focusStatus');
 const countStatus = document.getElementById('countStatus');
+const videoCountStatus = document.getElementById('videoCountStatus');
 const logEl = document.getElementById('log');
 const sensitivitySlider = document.getElementById('sensitivity');
 const galleryEl = document.getElementById('gallery');
 const emptyGalleryEl = document.getElementById('emptyGallery');
 const viewer = document.getElementById('viewer');
 const viewerImg = document.getElementById('viewerImg');
+const viewerVideo = document.getElementById('viewerVideo');
 
 let wakeLock = null;
 let stream = null;
@@ -325,6 +342,7 @@ let prevFrame = null;
 let motionLoopId = null;
 let lastMotionTime = 0;
 let currentViewerId = null;
+let currentViewerType = 'photo';
 
 function log(msg) {
   const d = document.createElement('div');
@@ -350,29 +368,31 @@ function openDB() {
   });
 }
 
-const MAX_CAPTURES = 200; // מגבלת מספר תמונות - הישנות ביותר נמחקות אוטומטית מעבר לכך
+const MAX_PHOTOS = 200; // מגבלת מספר תמונות - הישנות ביותר נמחקות אוטומטית מעבר לכך
+const MAX_VIDEOS = 20;  // סרטונים תופסים הרבה יותר מקום, לכן מגבלה נמוכה יותר
 
-async function saveCaptureLocally(blob, strength) {
+async function saveItemLocally(blob, strength, type) {
   if (!idb) return;
-  const id = Date.now();
+  const id = Date.now() + Math.random(); // ייחודי גם אם תמונה וסרטון נשמרים באותה המילישנייה
   const tx = idb.transaction('captures', 'readwrite');
-  tx.objectStore('captures').put({ id, blob, strength, timestamp: id });
+  tx.objectStore('captures').put({ id, blob, strength, type, timestamp: Date.now() });
   tx.oncomplete = async () => {
-    log('💾 תמונה נשמרה במכשיר');
-    await trimOldCaptures();
+    log(type === 'video' ? '🎥 סרטון נשמר במכשיר' : '💾 תמונה נשמרה במכשיר');
+    await trimOldCaptures(type);
     renderGallery();
   };
   tx.onerror = () => log('שגיאה בשמירה מקומית');
 }
 
-async function trimOldCaptures() {
-  const items = await getAllCaptures(); // ממוין מהחדש לישן
-  if (items.length <= MAX_CAPTURES) return;
-  const toDelete = items.slice(MAX_CAPTURES);
+async function trimOldCaptures(type) {
+  const max = type === 'video' ? MAX_VIDEOS : MAX_PHOTOS;
+  const items = (await getAllCaptures()).filter((it) => (it.type || 'photo') === type);
+  if (items.length <= max) return;
+  const toDelete = items.slice(max); // getAllCaptures כבר ממוין מהחדש לישן
   const tx = idb.transaction('captures', 'readwrite');
   const store = tx.objectStore('captures');
   for (const item of toDelete) store.delete(item.id);
-  log(`🧹 נמחקו אוטומטית ${toDelete.length} תמונות ישנות (מעבר למגבלת ${MAX_CAPTURES})`);
+  log(`🧹 נמחקו אוטומטית ${toDelete.length} ${type === 'video' ? 'סרטונים ישנים' : 'תמונות ישנות'} (מעבר למגבלת ${max})`);
 }
 
 function getAllCaptures() {
@@ -402,40 +422,67 @@ function clearAllCaptures() {
 
 async function renderGallery() {
   const items = await getAllCaptures();
-  countStatus.textContent = items.length;
+  const photos = items.filter((it) => (it.type || 'photo') === 'photo');
+  const videos = items.filter((it) => it.type === 'video');
+  countStatus.textContent = photos.length;
+  videoCountStatus.textContent = videos.length;
   galleryEl.innerHTML = '';
   emptyGalleryEl.style.display = items.length ? 'none' : 'block';
   for (const item of items) {
     const url = URL.createObjectURL(item.blob);
     const div = document.createElement('div');
     div.className = 'thumb';
-    const img = document.createElement('img');
-    img.src = url;
+    if (item.type === 'video') {
+      const vid = document.createElement('video');
+      vid.src = url;
+      vid.muted = true;
+      vid.preload = 'metadata';
+      const badge = document.createElement('div');
+      badge.className = 'videoBadge';
+      badge.textContent = '🎥 וידאו';
+      div.appendChild(vid);
+      div.appendChild(badge);
+    } else {
+      const img = document.createElement('img');
+      img.src = url;
+      div.appendChild(img);
+    }
     const timeDiv = document.createElement('div');
     timeDiv.className = 'thumbTime';
     timeDiv.textContent = new Date(item.timestamp).toLocaleTimeString('he-IL');
-    div.appendChild(img);
     div.appendChild(timeDiv);
-    div.addEventListener('click', () => openViewer(item.id, url));
+    div.addEventListener('click', () => openViewer(item.id, url, item.type || 'photo'));
     galleryEl.appendChild(div);
   }
 }
 
-function openViewer(id, url) {
+function openViewer(id, url, type) {
   currentViewerId = id;
-  viewerImg.src = url;
+  currentViewerType = type;
+  if (type === 'video') {
+    viewerVideo.src = url;
+    viewerVideo.style.display = 'block';
+    viewerImg.style.display = 'none';
+  } else {
+    viewerImg.src = url;
+    viewerImg.style.display = 'block';
+    viewerVideo.style.display = 'none';
+    viewerVideo.removeAttribute('src');
+  }
   viewer.classList.add('open');
 }
 
 document.getElementById('closeViewer').addEventListener('click', () => {
   viewer.classList.remove('open');
+  viewerVideo.pause();
   currentViewerId = null;
 });
 
 document.getElementById('downloadBtn').addEventListener('click', () => {
   const a = document.createElement('a');
-  a.href = viewerImg.src;
-  a.download = `capture-${currentViewerId}.jpg`;
+  const ext = currentViewerType === 'video' ? 'webm' : 'jpg';
+  a.href = currentViewerType === 'video' ? viewerVideo.src : viewerImg.src;
+  a.download = `capture-${Math.floor(currentViewerId)}.${ext}`;
   a.click();
   log('הקובץ הועבר להורדות המכשיר');
 });
@@ -449,7 +496,7 @@ document.getElementById('deleteBtn').addEventListener('click', async () => {
 });
 
 document.getElementById('clearAllBtn').addEventListener('click', async () => {
-  if (confirm('למחוק את כל התמונות השמורות?')) {
+  if (confirm('למחוק את כל התמונות והסרטונים השמורים?')) {
     await clearAllCaptures();
     renderGallery();
   }
@@ -607,9 +654,55 @@ function captureAndSave(strength) {
   captureCanvas.height = h;
   captureCtx.drawImage(video, 0, 0, w, h);
   captureCanvas.toBlob((blob) => {
-    saveCaptureLocally(blob, strength);
+    saveItemLocally(blob, strength, 'photo');
     capturing = false;
   }, 'image/jpeg', 0.7);
+}
+
+// --- הקלטת קטע וידאו (15 שניות) בזיהוי תנועה ---
+const VIDEO_CLIP_MS = 15000;
+let isRecordingVideo = false;
+
+function getSupportedMimeType() {
+  const candidates = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+  for (const m of candidates) {
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
+  }
+  return '';
+}
+
+function startVideoClip(strength) {
+  if (isRecordingVideo || !stream || !window.MediaRecorder) return;
+  const mimeType = getSupportedMimeType();
+  if (!mimeType) {
+    log('הקלטת וידאו לא נתמכת בדפדפן הזה');
+    return;
+  }
+  isRecordingVideo = true;
+  log('🎬 מתחיל הקלטת וידאו (15 שניות)...');
+  let recorder;
+  try {
+    recorder = new MediaRecorder(stream, { mimeType });
+  } catch (err) {
+    log('שגיאת הקלטה: ' + err.message);
+    isRecordingVideo = false;
+    return;
+  }
+  const chunks = [];
+  recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+  recorder.onstop = () => {
+    const blob = new Blob(chunks, { type: mimeType });
+    saveItemLocally(blob, strength, 'video');
+    isRecordingVideo = false;
+  };
+  recorder.onerror = (e) => {
+    log('שגיאת MediaRecorder: ' + (e.error ? e.error.message : 'unknown'));
+    isRecordingVideo = false;
+  };
+  recorder.start();
+  setTimeout(() => {
+    if (recorder.state !== 'inactive') recorder.stop();
+  }, VIDEO_CLIP_MS);
 }
 
 // --- זיהוי תנועה בסיסי (הפרש פיקסלים בין פריימים) ---
@@ -637,6 +730,7 @@ function detectMotionLoop() {
       lastMotionTime = now;
       log(`🔴 זוהתה תנועה (עוצמה: ${diff})`);
       captureAndSave(diff);
+      startVideoClip(diff);
     }
   }
   prevFrame = frame;
