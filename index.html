@@ -158,6 +158,59 @@
   #viewerActions { display: flex; gap: 10px; width: 100%; max-width: 400px; }
   #viewerActions button { margin-top: 16px; }
   #emptyGallery { color: #666; font-size: 13px; text-align: center; padding: 20px 0; }
+
+  #pinOverlay {
+    position: fixed;
+    inset: 0;
+    z-index: 25;
+    background: #000;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+  #pinOverlay.open { display: flex; }
+  #pinDots {
+    display: flex;
+    gap: 16px;
+    margin-bottom: 30px;
+  }
+  .pinDot {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 1px solid #555;
+    background: transparent;
+  }
+  .pinDot.filled { background: var(--fg); border-color: var(--fg); }
+  .pinDot.wrong { background: var(--accent); border-color: var(--accent); }
+  #pinPad {
+    display: grid;
+    grid-template-columns: repeat(3, 72px);
+    gap: 16px;
+  }
+  .pinKey {
+    width: 72px;
+    height: 72px;
+    border-radius: 50%;
+    border: 1px solid #333;
+    background: #0a0a0a;
+    color: var(--fg);
+    font-size: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+  }
+  .pinKey:active { background: #222; }
+  #pinCancel {
+    margin-top: 30px;
+    background: none;
+    color: #555;
+    font-size: 13px;
+    width: auto;
+    padding: 8px 16px;
+  }
 </style>
 </head>
 <body>
@@ -212,6 +265,27 @@
   <div id="emptyGallery">אין תמונות שמורות עדיין</div>
 
   <div id="log"></div>
+</div>
+
+<div id="pinOverlay">
+  <div id="pinDots">
+    <div class="pinDot"></div><div class="pinDot"></div><div class="pinDot"></div><div class="pinDot"></div>
+  </div>
+  <div id="pinPad">
+    <button class="pinKey" data-k="1">1</button>
+    <button class="pinKey" data-k="2">2</button>
+    <button class="pinKey" data-k="3">3</button>
+    <button class="pinKey" data-k="4">4</button>
+    <button class="pinKey" data-k="5">5</button>
+    <button class="pinKey" data-k="6">6</button>
+    <button class="pinKey" data-k="7">7</button>
+    <button class="pinKey" data-k="8">8</button>
+    <button class="pinKey" data-k="9">9</button>
+    <button class="pinKey" data-k="back">⌫</button>
+    <button class="pinKey" data-k="0">0</button>
+    <button class="pinKey" style="visibility:hidden;"></button>
+  </div>
+  <button id="pinCancel">ביטול</button>
 </div>
 
 <div id="viewer">
@@ -379,15 +453,64 @@ document.getElementById('clearAllBtn').addEventListener('click', async () => {
   }
 });
 
-// --- פתיחת פאנל בהקשה כפולה על המסך השחור ---
+// --- פתיחת ססמה בהקשה כפולה על המסך השחור ---
+const PIN_CODE = '1948';
+const pinOverlay = document.getElementById('pinOverlay');
+const pinDots = document.querySelectorAll('.pinDot');
+let pinInput = '';
+
 let lastTap = 0;
 blackout.addEventListener('click', () => {
   const now = Date.now();
   if (now - lastTap < 400) {
-    panel.classList.add('open');
+    openPinPad();
   }
   lastTap = now;
 });
+
+function openPinPad() {
+  pinInput = '';
+  renderPinDots();
+  pinOverlay.classList.add('open');
+}
+
+function renderPinDots(state) {
+  pinDots.forEach((dot, i) => {
+    dot.className = 'pinDot';
+    if (i < pinInput.length) dot.classList.add(state === 'wrong' ? 'wrong' : 'filled');
+  });
+}
+
+document.getElementById('pinPad').addEventListener('click', (e) => {
+  const btn = e.target.closest('.pinKey');
+  if (!btn) return;
+  const k = btn.dataset.k;
+  if (k === 'back') {
+    pinInput = pinInput.slice(0, -1);
+    renderPinDots();
+    return;
+  }
+  if (!k || pinInput.length >= 4) return;
+  pinInput += k;
+  renderPinDots();
+  if (pinInput.length === 4) {
+    setTimeout(() => {
+      if (pinInput === PIN_CODE) {
+        pinOverlay.classList.remove('open');
+        panel.classList.add('open');
+      } else {
+        renderPinDots('wrong');
+        setTimeout(() => { pinInput = ''; renderPinDots(); }, 400);
+      }
+    }, 150);
+  }
+});
+
+document.getElementById('pinCancel').addEventListener('click', () => {
+  pinOverlay.classList.remove('open');
+  pinInput = '';
+});
+
 document.getElementById('closePanel').addEventListener('click', () => {
   panel.classList.remove('open');
 });
@@ -508,7 +631,7 @@ function detectMotionLoop() {
     // רגישות: ערך גבוה יותר בסליידר = צריך יותר פיקסלים שהשתנו = פחות false positives
     const threshold = (w * h) * (sensitivitySlider.value / 100);
     const now = Date.now();
-    if (diff > threshold && now - lastMotionTime > 5000) {
+    if (diff > threshold && now - lastMotionTime > 1000) {
       lastMotionTime = now;
       log(`🔴 זוהתה תנועה (עוצמה: ${diff})`);
       captureAndSave(diff);
