@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>מצלמת אבטחה - פרוטוטייפ</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root {
+    --bg: #000;
+    --fg: #e0e0e0;
+    --accent: #ff4444;
+    --ok: #44ff88;
+    --panel: rgba(20,20,20,0.92);
+  }
+  html, body {
+    height: 100%;
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: -apple-system, system-ui, sans-serif;
+    overflow: hidden;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  body {
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  #camera {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0;
+    pointer-events: none;
+  }
+  #blackout {
+    position: fixed;
+    inset: 0;
+    background: #000;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  #tapHint {
+    color: #1a1a1a;
+    font-size: 13px;
+    text-align: center;
+    padding: 20px;
+  }
+  #panel {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    background: var(--panel);
+    display: none;
+    flex-direction: column;
+    padding: env(safe-area-inset-top, 16px) 16px 16px;
+    box-sizing: border-box;
+    overflow-y: auto;
+  }
+  #panel.open { display: flex; }
+  h1 { font-size: 18px; margin: 8px 0 16px; color: var(--fg); }
+  h2 { font-size: 15px; margin: 20px 0 10px; color: var(--fg); }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 0;
+    border-bottom: 1px solid #333;
+  }
+  .status {
+    font-size: 14px;
+    padding: 4px 10px;
+    border-radius: 12px;
+    background: #333;
+  }
+  .status.on { background: var(--ok); color: #000; }
+  .status.off { background: var(--accent); color: #fff; }
+  button {
+    font-size: 16px;
+    padding: 14px;
+    border-radius: 10px;
+    border: none;
+    background: var(--accent);
+    color: #fff;
+    width: 100%;
+    margin-top: 16px;
+    cursor: pointer;
+  }
+  button.secondary { background: #333; color: var(--fg); }
+  button.start { background: var(--ok); color: #000; }
+  #log {
+    margin-top: 16px;
+    font-size: 12px;
+    color: #999;
+    direction: ltr;
+    text-align: left;
+    max-height: 120px;
+    overflow-y: auto;
+  }
+  #log div { padding: 3px 0; border-bottom: 1px solid #1a1a1a; }
+  #sensitivity { width: 100%; }
+  .hint { font-size: 12px; color: #888; line-height: 1.6; }
+  #closePanel {
+    position: absolute;
+    top: env(safe-area-inset-top, 16px);
+    left: 16px;
+    background: none;
+    width: auto;
+    padding: 8px 14px;
+    font-size: 20px;
+    margin: 0;
+  }
+  #gallery {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .thumb {
+    position: relative;
+    aspect-ratio: 1;
+    background: #111;
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .thumb .thumbTime {
+    position: absolute;
+    bottom: 0; left: 0; right: 0;
+    background: rgba(0,0,0,0.7);
+    font-size: 9px;
+    color: #ccc;
+    padding: 2px 4px;
+    direction: ltr;
+    text-align: center;
+  }
+  #viewer {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    background: rgba(0,0,0,0.95);
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    box-sizing: border-box;
+  }
+  #viewer.open { display: flex; }
+  #viewer img { max-width: 100%; max-height: 70vh; border-radius: 8px; }
+  #viewerActions { display: flex; gap: 10px; width: 100%; max-width: 400px; }
+  #viewerActions button { margin-top: 16px; }
+  #emptyGallery { color: #666; font-size: 13px; text-align: center; padding: 20px 0; }
+</style>
+</head>
+<body>
+
+<video id="camera" autoplay playsinline muted></video>
+<canvas id="canvas" style="display:none;"></canvas>
+<canvas id="captureCanvas" style="display:none;"></canvas>
+
+<div id="blackout">
+  <div id="tapHint">הקש פעמיים למסך<br>לפתיחת הגדרות</div>
+</div>
+
+<div id="panel">
+  <button id="closePanel">✕</button>
+  <h1>מצלמת אבטחה — פרוטוטייפ</h1>
+
+  <div class="row">
+    <span>מצלמה</span>
+    <span class="status off" id="camStatus">כבויה</span>
+  </div>
+  <div class="row">
+    <span>נעילת מסך (Wake Lock)</span>
+    <span class="status off" id="wakeStatus">כבוי</span>
+  </div>
+  <div class="row">
+    <span>מצב פעיל</span>
+    <span class="status off" id="focusStatus">—</span>
+  </div>
+  <div class="row">
+    <span>תמונות שמורות במכשיר</span>
+    <span class="status on" id="countStatus">0</span>
+  </div>
+
+  <div style="margin-top:16px;">
+    <label class="hint">רגישות זיהוי תנועה</label>
+    <input type="range" id="sensitivity" min="2" max="20" value="8">
+  </div>
+
+  <button id="startBtn" class="start">הפעל מצלמה ושמור מסך פעיל</button>
+  <button id="stopBtn" class="secondary" style="display:none;">עצור</button>
+
+  <p class="hint">
+    ⚠️ תמונות נשמרות מקומית בדפדפן (IndexedDB) — נשארות על המכשיר גם אחרי סגירה, אך יימחקו אם תנקה את נתוני האתר/היסטוריית הדפדפן.
+    יש להשאיר את הדף הזה פתוח וגלוי, אחרת הדפדפן יעצור את התהליך.
+  </p>
+
+  <h2>גלריה</h2>
+  <button id="clearAllBtn" class="secondary">נקה את כל התמונות</button>
+  <div id="gallery" style="margin-top:12px;"></div>
+  <div id="emptyGallery">אין תמונות שמורות עדיין</div>
+
+  <div id="log"></div>
+</div>
+
+<div id="viewer">
+  <img id="viewerImg" alt="תמונה">
+  <div id="viewerActions">
+    <button id="downloadBtn" class="start">הורד לגלריית המכשיר</button>
+    <button id="deleteBtn" class="secondary">מחק</button>
+  </div>
+  <button id="closeViewer" class="secondary">סגור</button>
+</div>
+
+<script>
+const video = document.getElementById('camera');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+const captureCanvas = document.getElementById('captureCanvas');
+const captureCtx = captureCanvas.getContext('2d');
+const blackout = document.getElementById('blackout');
+const panel = document.getElementById('panel');
+const camStatus = document.getElementById('camStatus');
+const wakeStatus = document.getElementById('wakeStatus');
+const focusStatus = document.getElementById('focusStatus');
+const countStatus = document.getElementById('countStatus');
+const logEl = document.getElementById('log');
+const sensitivitySlider = document.getElementById('sensitivity');
+const galleryEl = document.getElementById('gallery');
+const emptyGalleryEl = document.getElementById('emptyGallery');
+const viewer = document.getElementById('viewer');
+const viewerImg = document.getElementById('viewerImg');
+
+let wakeLock = null;
+let stream = null;
+let running = false;
+let prevFrame = null;
+let motionLoopId = null;
+let lastMotionTime = 0;
+let currentViewerId = null;
+
+function log(msg) {
+  const d = document.createElement('div');
+  const t = new Date().toLocaleTimeString('he-IL');
+  d.textContent = `[${t}] ${msg}`;
+  logEl.prepend(d);
+  while (logEl.children.length > 50) logEl.removeChild(logEl.lastChild);
+}
+
+// --- IndexedDB: שמירת תמונות מקומית ---
+let idb = null;
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open('securityCamDB', 1);
+    req.onupgradeneeded = (e) => {
+      const d = e.target.result;
+      if (!d.objectStoreNames.contains('captures')) {
+        d.createObjectStore('captures', { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = (e) => resolve(e.target.result);
+    req.onerror = (e) => reject(e.target.error);
+  });
+}
+
+const MAX_CAPTURES = 200; // מגבלת מספר תמונות - הישנות ביותר נמחקות אוטומטית מעבר לכך
+
+async function saveCaptureLocally(blob, strength) {
+  if (!idb) return;
+  const id = Date.now();
+  const tx = idb.transaction('captures', 'readwrite');
+  tx.objectStore('captures').put({ id, blob, strength, timestamp: id });
+  tx.oncomplete = async () => {
+    log('💾 תמונה נשמרה במכשיר');
+    await trimOldCaptures();
+    renderGallery();
+  };
+  tx.onerror = () => log('שגיאה בשמירה מקומית');
+}
+
+async function trimOldCaptures() {
+  const items = await getAllCaptures(); // ממוין מהחדש לישן
+  if (items.length <= MAX_CAPTURES) return;
+  const toDelete = items.slice(MAX_CAPTURES);
+  const tx = idb.transaction('captures', 'readwrite');
+  const store = tx.objectStore('captures');
+  for (const item of toDelete) store.delete(item.id);
+  log(`🧹 נמחקו אוטומטית ${toDelete.length} תמונות ישנות (מעבר למגבלת ${MAX_CAPTURES})`);
+}
+
+function getAllCaptures() {
+  return new Promise((resolve) => {
+    const tx = idb.transaction('captures', 'readonly');
+    const req = tx.objectStore('captures').getAll();
+    req.onsuccess = () => resolve(req.result.sort((a, b) => b.id - a.id));
+    req.onerror = () => resolve([]);
+  });
+}
+
+function deleteCapture(id) {
+  return new Promise((resolve) => {
+    const tx = idb.transaction('captures', 'readwrite');
+    tx.objectStore('captures').delete(id);
+    tx.oncomplete = () => resolve();
+  });
+}
+
+function clearAllCaptures() {
+  return new Promise((resolve) => {
+    const tx = idb.transaction('captures', 'readwrite');
+    tx.objectStore('captures').clear();
+    tx.oncomplete = () => resolve();
+  });
+}
+
+async function renderGallery() {
+  const items = await getAllCaptures();
+  countStatus.textContent = items.length;
+  galleryEl.innerHTML = '';
+  emptyGalleryEl.style.display = items.length ? 'none' : 'block';
+  for (const item of items) {
+    const url = URL.createObjectURL(item.blob);
+    const div = document.createElement('div');
+    div.className = 'thumb';
+    const img = document.createElement('img');
+    img.src = url;
+    const timeDiv = document.createElement('div');
+    timeDiv.className = 'thumbTime';
+    timeDiv.textContent = new Date(item.timestamp).toLocaleTimeString('he-IL');
+    div.appendChild(img);
+    div.appendChild(timeDiv);
+    div.addEventListener('click', () => openViewer(item.id, url));
+    galleryEl.appendChild(div);
+  }
+}
+
+function openViewer(id, url) {
+  currentViewerId = id;
+  viewerImg.src = url;
+  viewer.classList.add('open');
+}
+
+document.getElementById('closeViewer').addEventListener('click', () => {
+  viewer.classList.remove('open');
+  currentViewerId = null;
+});
+
+document.getElementById('downloadBtn').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.href = viewerImg.src;
+  a.download = `capture-${currentViewerId}.jpg`;
+  a.click();
+  log('הקובץ הועבר להורדות המכשיר');
+});
+
+document.getElementById('deleteBtn').addEventListener('click', async () => {
+  if (currentViewerId) {
+    await deleteCapture(currentViewerId);
+    viewer.classList.remove('open');
+    renderGallery();
+  }
+});
+
+document.getElementById('clearAllBtn').addEventListener('click', async () => {
+  if (confirm('למחוק את כל התמונות השמורות?')) {
+    await clearAllCaptures();
+    renderGallery();
+  }
+});
+
+// --- פתיחת פאנל בהקשה כפולה על המסך השחור ---
+let lastTap = 0;
+blackout.addEventListener('click', () => {
+  const now = Date.now();
+  if (now - lastTap < 400) {
+    panel.classList.add('open');
+  }
+  lastTap = now;
+});
+document.getElementById('closePanel').addEventListener('click', () => {
+  panel.classList.remove('open');
+});
+
+// --- Wake Lock ---
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeStatus.textContent = 'פעיל';
+      wakeStatus.className = 'status on';
+      log('Wake Lock הופעל');
+      wakeLock.addEventListener('release', () => {
+        wakeStatus.textContent = 'שוחרר';
+        wakeStatus.className = 'status off';
+        log('Wake Lock שוחרר (ייתכן שהאפליקציה עברה לרקע)');
+      });
+    } else {
+      log('Wake Lock API לא נתמך בדפדפן הזה');
+    }
+  } catch (err) {
+    log('שגיאת Wake Lock: ' + err.message);
+  }
+}
+
+document.addEventListener('visibilitychange', async () => {
+  focusStatus.textContent = document.hidden ? 'ברקע (לא בטוח!)' : 'קדמי - תקין';
+  focusStatus.className = 'status ' + (document.hidden ? 'off' : 'on');
+  if (!document.hidden && running && wakeLock === null) {
+    await requestWakeLock();
+  }
+});
+
+// --- מצלמה ---
+async function startCamera() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false
+    });
+    video.srcObject = stream;
+    await video.play();
+    camStatus.textContent = 'פעילה';
+    camStatus.className = 'status on';
+    log('מצלמה הופעלה (אחורית)');
+    return true;
+  } catch (err) {
+    log('שגיאת מצלמה: ' + err.message);
+    camStatus.textContent = 'שגיאה';
+    camStatus.className = 'status off';
+    return false;
+  }
+}
+
+function stopCamera() {
+  if (stream) {
+    stream.getTracks().forEach(t => t.stop());
+    stream = null;
+  }
+  camStatus.textContent = 'כבויה';
+  camStatus.className = 'status off';
+}
+
+// --- צילום פריים מלא ושמירה מקומית בזיהוי תנועה ---
+let capturing = false;
+function captureAndSave(strength) {
+  if (capturing) return;
+  capturing = true;
+  const w = video.videoWidth, h = video.videoHeight;
+  captureCanvas.width = w;
+  captureCanvas.height = h;
+  captureCtx.drawImage(video, 0, 0, w, h);
+  captureCanvas.toBlob((blob) => {
+    saveCaptureLocally(blob, strength);
+    capturing = false;
+  }, 'image/jpeg', 0.7);
+}
+
+// --- זיהוי תנועה בסיסי (הפרש פיקסלים בין פריימים) ---
+function detectMotionLoop() {
+  if (!running || video.videoWidth === 0) {
+    motionLoopId = requestAnimationFrame(detectMotionLoop);
+    return;
+  }
+  const w = 80, h = 60;
+  canvas.width = w;
+  canvas.height = h;
+  ctx.drawImage(video, 0, 0, w, h);
+  const frame = ctx.getImageData(0, 0, w, h).data;
+
+  if (prevFrame) {
+    let diff = 0;
+    for (let i = 0; i < frame.length; i += 4) {
+      const d = Math.abs(frame[i] - prevFrame[i]);
+      if (d > 40) diff++; // סף שינוי-פר-פיקסל גבוה יותר, פחות רגיש לרעש/תאורה
+    }
+    // רגישות: ערך גבוה יותר בסליידר = צריך יותר פיקסלים שהשתנו = פחות false positives
+    const threshold = (w * h) * (sensitivitySlider.value / 100);
+    const now = Date.now();
+    if (diff > threshold && now - lastMotionTime > 12000) {
+      lastMotionTime = now;
+      log(`🔴 זוהתה תנועה (עוצמה: ${diff})`);
+      captureAndSave(diff);
+    }
+  }
+  prevFrame = frame;
+  motionLoopId = requestAnimationFrame(detectMotionLoop);
+}
+
+// --- התחלה / עצירה ---
+document.getElementById('startBtn').addEventListener('click', async () => {
+  const camOk = await startCamera();
+  if (!camOk) return;
+  await requestWakeLock();
+  running = true;
+  document.getElementById('startBtn').style.display = 'none';
+  document.getElementById('stopBtn').style.display = 'block';
+  detectMotionLoop();
+  panel.classList.remove('open');
+  log('המערכת פעילה — ניתן לכבות את הפאנל');
+});
+
+document.getElementById('stopBtn').addEventListener('click', () => {
+  running = false;
+  if (motionLoopId) cancelAnimationFrame(motionLoopId);
+  stopCamera();
+  if (wakeLock) { wakeLock.release(); wakeLock = null; }
+  document.getElementById('startBtn').style.display = 'block';
+  document.getElementById('stopBtn').style.display = 'none';
+  log('המערכת נעצרה');
+});
+
+// --- אתחול ---
+(async () => {
+  idb = await openDB();
+  await renderGallery();
+  log('מוכן. פתח את הפאנל (הקשה כפולה) ולחץ "הפעל".');
+
+  if ('serviceWorker' in navigator) {
+    try {
+      await navigator.serviceWorker.register('sw.js');
+      log('Service Worker נרשם (ניתן להתקין כאפליקציה)');
+    } catch (err) {
+      log('רישום Service Worker נכשל: ' + err.message);
+    }
+  }
+})();
+</script>
+</body>
+</html>
