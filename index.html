@@ -198,6 +198,7 @@
 
   <button id="startBtn" class="start">הפעל מצלמה ושמור מסך פעיל</button>
   <button id="stopBtn" class="secondary" style="display:none;">עצור</button>
+  <button id="fullscreenBtn" class="secondary">הסתר פסים עליון/תחתון (מסך מלא)</button>
 
   <p class="hint">
     ⚠️ תמונות נשמרות מקומית בדפדפן (IndexedDB) — נשארות על המכשיר גם אחרי סגירה, אך יימחקו אם תנקה את נתוני האתר/היסטוריית הדפדפן.
@@ -390,6 +391,27 @@ document.getElementById('closePanel').addEventListener('click', () => {
   panel.classList.remove('open');
 });
 
+// --- מסך מלא (הסתרת פס מצב עליון ופס ניווט תחתון) ---
+async function enterFullscreen() {
+  try {
+    const el = document.documentElement;
+    if (el.requestFullscreen) {
+      await el.requestFullscreen();
+    } else if (el.webkitRequestFullscreen) {
+      await el.webkitRequestFullscreen();
+    }
+    log('מצב מסך מלא הופעל');
+  } catch (err) {
+    log('לא ניתן היה להפעיל מסך מלא: ' + err.message);
+  }
+}
+
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement && running) {
+    log('יצאת ממסך מלא (ייתכן שהפסים העליון/תחתון חזרו)');
+  }
+});
+
 // --- Wake Lock ---
 async function requestWakeLock() {
   try {
@@ -485,7 +507,7 @@ function detectMotionLoop() {
     // רגישות: ערך גבוה יותר בסליידר = צריך יותר פיקסלים שהשתנו = פחות false positives
     const threshold = (w * h) * (sensitivitySlider.value / 100);
     const now = Date.now();
-    if (diff > threshold && now - lastMotionTime > 12000) {
+    if (diff > threshold && now - lastMotionTime > 5000) {
       lastMotionTime = now;
       log(`🔴 זוהתה תנועה (עוצמה: ${diff})`);
       captureAndSave(diff);
@@ -500,6 +522,7 @@ document.getElementById('startBtn').addEventListener('click', async () => {
   const camOk = await startCamera();
   if (!camOk) return;
   await requestWakeLock();
+  await enterFullscreen();
   running = true;
   document.getElementById('startBtn').style.display = 'none';
   document.getElementById('stopBtn').style.display = 'block';
@@ -507,6 +530,8 @@ document.getElementById('startBtn').addEventListener('click', async () => {
   panel.classList.remove('open');
   log('המערכת פעילה — ניתן לכבות את הפאנל');
 });
+
+document.getElementById('fullscreenBtn').addEventListener('click', enterFullscreen);
 
 document.getElementById('stopBtn').addEventListener('click', () => {
   running = false;
