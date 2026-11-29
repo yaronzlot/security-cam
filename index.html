@@ -757,17 +757,28 @@ function detectMotionLoop() {
 
 // --- התחלה / עצירה ---
 document.getElementById('startBtn').addEventListener('click', async () => {
-  const camOk = await startCamera();
-  if (!camOk) return;
-  await requestWakeLock();
-  await enterFullscreen();
-  running = true;
-  document.getElementById('startBtn').style.display = 'none';
-  document.getElementById('stopBtn').style.display = 'block';
-  detectMotionLoop();
-  startVideoLoop();
-  panel.classList.remove('open');
-  log('המערכת פעילה — ניתן לכבות את הפאנל');
+  try {
+    const camOk = await startCamera();
+    if (!camOk) return;
+    await requestWakeLock();
+    await enterFullscreen();
+    running = true;
+    document.getElementById('startBtn').style.display = 'none';
+    document.getElementById('stopBtn').style.display = 'block';
+    detectMotionLoop();
+    startVideoLoop();
+    panel.classList.remove('open');
+    log('המערכת פעילה — ניתן לכבות את הפאנל');
+  } catch (err) {
+    log('⚠️ שגיאה כללית בהפעלה: ' + err.message);
+  }
+});
+
+window.addEventListener('error', (e) => {
+  log('⚠️ שגיאת JS: ' + e.message);
+});
+window.addEventListener('unhandledrejection', (e) => {
+  log('⚠️ שגיאה לא מטופלת: ' + (e.reason && e.reason.message ? e.reason.message : e.reason));
 });
 
 document.getElementById('fullscreenBtn').addEventListener('click', enterFullscreen);
@@ -795,6 +806,7 @@ document.getElementById('stopBtn').addEventListener('click', () => {
 (async () => {
   idb = await openDB();
   await renderGallery();
+  log('גרסת קוד: v6 (וידאו רציף + תיקון רגישות)');
   log('מוכן. פתח את הפאנל (הקשה כפולה) ולחץ "הפעל".');
 
   if ('serviceWorker' in navigator) {
