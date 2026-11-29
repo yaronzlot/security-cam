@@ -2,7 +2,7 @@
 <html lang="he" dir="rtl">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>מצלמת אבטחה - פרוטוטייפ</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#000000">
@@ -25,6 +25,7 @@
     overflow: hidden;
     -webkit-user-select: none;
     user-select: none;
+    touch-action: manipulation;
   }
   body {
     padding-top: env(safe-area-inset-top, 0px);
@@ -47,6 +48,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    touch-action: manipulation;
   }
   #tapHint {
     color: #1a1a1a;
