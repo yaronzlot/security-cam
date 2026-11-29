@@ -262,7 +262,7 @@
 
   <div style="margin-top:16px;">
     <label class="hint">רגישות זיהוי תנועה</label>
-    <input type="range" id="sensitivity" min="2" max="20" value="8">
+    <input type="range" id="sensitivity" min="5" max="60" value="15">
   </div>
 
   <button id="startBtn" class="start">הפעל מצלמה ושמור מסך פעיל</button>
@@ -271,7 +271,7 @@
   <button id="returnBlackBtn" class="start">החשך את המסך (המערכת ממשיכה לפעול)</button>
 
   <p class="hint">
-    ⚠️ תמונות וקטעי וידאו (15 שניות) נשמרים מקומית בדפדפן (IndexedDB) — נשארים על המכשיר גם אחרי סגירה, אך יימחקו אם תנקה את נתוני האתר/היסטוריית הדפדפן. סרטונים תופסים הרבה יותר מקום מתמונות, לכן מוגבלים ל-20 האחרונים בלבד.
+    ⚠️ תמונות נשמרות רק בזיהוי תנועה. וידאו מוקלט <b>ברציפות מרגע ההפעלה</b> בקטעים של 15 שניות, בלי קשר לתנועה. הכול נשמר מקומית בדפדפן (IndexedDB) — נשאר על המכשיר גם אחרי סגירה, אך יימחק אם תנקה את נתוני האתר/היסטוריית הדפדפן. סרטונים תופסים הרבה יותר מקום מתמונות, לכן מוגבלים ל-20 האחרונים בלבד (לולאה מתמשכת).
     יש להשאיר את הדף הזה פתוח וגלוי, אחרת הדפדפן יעצור את התהליך.
   </p>
 
@@ -659,9 +659,10 @@ function captureAndSave(strength) {
   }, 'image/jpeg', 0.7);
 }
 
-// --- הקלטת קטע וידאו (15 שניות) בזיהוי תנועה ---
+// --- הקלטת וידאו רציפה (לולאת קטעים של 15 שניות), בלתי תלויה בזיהוי תנועה ---
 const VIDEO_CLIP_MS = 15000;
-let isRecordingVideo = false;
+let videoLoopActive = false; // true כל עוד המערכת אמורה להמשיך ולהקליט קטע אחרי קטע
+let currentRecorder = null;
 
 function getSupportedMimeType() {
   const candidates = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
@@ -671,38 +672,56 @@ function getSupportedMimeType() {
   return '';
 }
 
-function startVideoClip(strength) {
-  if (isRecordingVideo || !stream || !window.MediaRecorder) return;
+function recordOneClip() {
+  if (!videoLoopActive || !stream) return;
   const mimeType = getSupportedMimeType();
   if (!mimeType) {
     log('הקלטת וידאו לא נתמכת בדפדפן הזה');
+    videoLoopActive = false;
     return;
   }
-  isRecordingVideo = true;
-  log('🎬 מתחיל הקלטת וידאו (15 שניות)...');
   let recorder;
   try {
     recorder = new MediaRecorder(stream, { mimeType });
   } catch (err) {
     log('שגיאת הקלטה: ' + err.message);
-    isRecordingVideo = false;
+    videoLoopActive = false;
     return;
   }
+  currentRecorder = recorder;
   const chunks = [];
   recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
   recorder.onstop = () => {
-    const blob = new Blob(chunks, { type: mimeType });
-    saveItemLocally(blob, strength, 'video');
-    isRecordingVideo = false;
+    if (chunks.length) {
+      const blob = new Blob(chunks, { type: mimeType });
+      saveItemLocally(blob, null, 'video');
+    }
+    if (videoLoopActive) {
+      recordOneClip(); // ממשיך לקטע הבא בלולאה
+    }
   };
   recorder.onerror = (e) => {
     log('שגיאת MediaRecorder: ' + (e.error ? e.error.message : 'unknown'));
-    isRecordingVideo = false;
   };
   recorder.start();
   setTimeout(() => {
     if (recorder.state !== 'inactive') recorder.stop();
   }, VIDEO_CLIP_MS);
+}
+
+function startVideoLoop() {
+  if (videoLoopActive) return;
+  videoLoopActive = true;
+  log('🎬 הקלטת וידאו רציפה החלה (קטעים של 15 שניות)');
+  recordOneClip();
+}
+
+function stopVideoLoop() {
+  videoLoopActive = false;
+  if (currentRecorder && currentRecorder.state !== 'inactive') {
+    currentRecorder.stop();
+  }
+  log('הקלטת וידאו נעצרה');
 }
 
 // --- זיהוי תנועה בסיסי (הפרש פיקסלים בין פריימים) ---
@@ -721,16 +740,15 @@ function detectMotionLoop() {
     let diff = 0;
     for (let i = 0; i < frame.length; i += 4) {
       const d = Math.abs(frame[i] - prevFrame[i]);
-      if (d > 40) diff++; // סף שינוי-פר-פיקסל גבוה יותר, פחות רגיש לרעש/תאורה
+      if (d > 30) diff++;
     }
-    // רגישות: ערך גבוה יותר בסליידר = צריך יותר פיקסלים שהשתנו = פחות false positives
-    const threshold = (w * h) * (sensitivitySlider.value / 100);
+    // רגישות: ערך גבוה יותר בסליידר = צריך יותר פיקסלים שהשתנו = פחות רגיש
+    const threshold = (w * h) * (sensitivitySlider.value / 1000);
     const now = Date.now();
     if (diff > threshold && now - lastMotionTime > 1000) {
       lastMotionTime = now;
-      log(`🔴 זוהתה תנועה (עוצמה: ${diff})`);
+      log(`🔴 זוהתה תנועה (עוצמה: ${diff}, סף: ${Math.round(threshold)})`);
       captureAndSave(diff);
-      startVideoClip(diff);
     }
   }
   prevFrame = frame;
@@ -747,6 +765,7 @@ document.getElementById('startBtn').addEventListener('click', async () => {
   document.getElementById('startBtn').style.display = 'none';
   document.getElementById('stopBtn').style.display = 'block';
   detectMotionLoop();
+  startVideoLoop();
   panel.classList.remove('open');
   log('המערכת פעילה — ניתן לכבות את הפאנל');
 });
@@ -764,6 +783,7 @@ document.getElementById('returnBlackBtn').addEventListener('click', async () => 
 document.getElementById('stopBtn').addEventListener('click', () => {
   running = false;
   if (motionLoopId) cancelAnimationFrame(motionLoopId);
+  stopVideoLoop();
   stopCamera();
   if (wakeLock) { wakeLock.release(); wakeLock = null; }
   document.getElementById('startBtn').style.display = 'block';
