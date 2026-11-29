@@ -199,6 +199,7 @@
   <button id="startBtn" class="start">הפעל מצלמה ושמור מסך פעיל</button>
   <button id="stopBtn" class="secondary" style="display:none;">עצור</button>
   <button id="fullscreenBtn" class="secondary">הסתר פסים עליון/תחתון (מסך מלא)</button>
+  <button id="returnBlackBtn" class="start">החשך את המסך (המערכת ממשיכה לפעול)</button>
 
   <p class="hint">
     ⚠️ תמונות נשמרות מקומית בדפדפן (IndexedDB) — נשארות על המכשיר גם אחרי סגירה, אך יימחקו אם תנקה את נתוני האתר/היסטוריית הדפדפן.
@@ -532,6 +533,14 @@ document.getElementById('startBtn').addEventListener('click', async () => {
 });
 
 document.getElementById('fullscreenBtn').addEventListener('click', enterFullscreen);
+
+document.getElementById('returnBlackBtn').addEventListener('click', async () => {
+  panel.classList.remove('open');
+  if (!document.fullscreenElement) {
+    await enterFullscreen();
+  }
+  log('המסך הוחשך; המערכת ממשיכה לפעול ברקע');
+});
 
 document.getElementById('stopBtn').addEventListener('click', () => {
   running = false;
